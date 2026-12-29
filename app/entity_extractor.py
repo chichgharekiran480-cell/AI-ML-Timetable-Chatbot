@@ -21,7 +21,7 @@ than guessed.
 """
 
 import re
-
+from app.fuzzy_matcher import match_entity
 
 ENTITY_KEYS = (
     "faculty",
@@ -319,19 +319,10 @@ def _extract_times(text, result, ambiguous, known_values=None):
         ambiguous.append({"entity": "time", "matches": single_times})
 
 
+
 def extract_entities(text, known_values=None):
-    """Extract timetable entities from a question.
+    """Extract timetable entities from a question."""
 
-    Args:
-        text: User's question as a string.
-        known_values: Optional dictionary of actual timetable values. Keys may
-            be singular or plural (for example, 'subject' or 'subjects').
-
-    Returns:
-        All ten timetable CSV fields plus 'ambiguous'. Unmentioned or uncertain
-        values are None. Ambiguities use:
-            {"entity": "subject", "matches": ["... ", "..."]}
-    """
     result = {key: None for key in ENTITY_KEYS}
     result["ambiguous"] = []
 
@@ -341,27 +332,60 @@ def extract_entities(text, known_values=None):
     question = text.strip()
     ambiguous = result["ambiguous"]
 
-    # These fields are matched against actual values supplied by the database.
+    # Match timetable entities using exact and fuzzy matching.
     for entity in (
         "faculty", "subject", "course", "section", "room", "session_type"
     ):
-        value, matches = _match_known_value(
-            question, _get_values(known_values, entity)
-        )
+        values = _get_values(known_values, entity)
+
+        # First, try exact matching.
+        value, matches = _match_known_value(question, values)
+
         if value is not None:
             result[entity] = value
+
         elif len(matches) > 1:
-            ambiguous.append({"entity": entity, "matches": matches})
+            ambiguous.append({
+                "entity": entity,
+                "matches": matches
+            })
 
-    semester, semester_matches = _extract_semester(question, known_values)
+        else:
+            # If exact matching fails, try fuzzy matching.
+            fuzzy_result = match_entity(question, values)
+
+            if fuzzy_result["status"] == "fuzzy":
+                result[entity] = fuzzy_result["match"]
+
+            elif fuzzy_result["status"] == "ambiguous":
+                ambiguous.append({
+                    "entity": entity,
+                    "matches": fuzzy_result["candidates"]
+                })
+
+    # Extract semester.
+    semester, semester_matches = _extract_semester(
+        question, known_values
+    )
     result["semester"] = semester
-    if len(semester_matches) > 1:
-        ambiguous.append({"entity": "semester", "matches": semester_matches})
 
+    if len(semester_matches) > 1:
+        ambiguous.append({
+            "entity": "semester",
+            "matches": semester_matches
+        })
+
+    # Extract day.
     day, day_matches = _extract_day(question, known_values)
     result["day"] = day
-    if len(day_matches) > 1:
-        ambiguous.append({"entity": "day", "matches": day_matches})
 
+    if len(day_matches) > 1:
+        ambiguous.append({
+            "entity": "day",
+            "matches": day_matches
+        })
+
+    # Extract start and end time.
     _extract_times(question, result, ambiguous, known_values)
+
     return result
